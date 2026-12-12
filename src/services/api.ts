@@ -9,7 +9,8 @@ export interface ApiResponse<T> {
 }
 
 const DEFAULT_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ||
+  'http://localhost:5000';
 
 // Keep JWT solely in memory to avoid exposing session tokens in localStorage/sessionStorage.
 let authToken: string | null = null;

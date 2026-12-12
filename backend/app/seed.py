@@ -8,7 +8,9 @@ from .models import (
     CloudMetric,
     Device,
     Incident,
+    MonitoringHistory,
     NetworkMetric,
+    Role,
     SystemSetting,
     User,
     db,
@@ -16,8 +18,38 @@ from .models import (
 
 
 def seed_database_if_empty() -> None:
-    """Populate initial demonstration rows into PostgreSQL/SQLite if tables are empty."""
+    """Populate RBAC roles and demonstration seed rows if tables are empty."""
     now = datetime.now(timezone.utc)
+
+    role_specs = [
+        (
+            "Network Administrator",
+            "Full infrastructure lifecycle, device registration, thresholds, and user management.",
+            "devices:write,alerts:write,incidents:write,settings:write,monitoring:poll,audit:read",
+        ),
+        (
+            "Cloud Architect",
+            "Read/write AWS observability scope, capacity reports, and monitoring controls.",
+            "devices:write,alerts:write,incidents:write,cloud:read,monitoring:poll",
+        ),
+        (
+            "SOC Analyst",
+            "Incident triage, alert acknowledgement/resolution, and security audit review.",
+            "alerts:write,incidents:write,audit:read,monitoring:read",
+        ),
+        (
+            "Viewer",
+            "Read-only telemetry dashboards, topology visualization, and report exports.",
+            "devices:read,metrics:read,alerts:read",
+        ),
+    ]
+
+    if Role.query.count() == 0:
+        for role_name, desc, perms in role_specs:
+            db.session.add(Role(name=role_name, description=desc, permissions=perms))
+        db.session.flush()
+
+    admin_role = Role.query.filter_by(name="Network Administrator").first()
 
     # Seed initial admin only when ADMIN_BOOTSTRAP_PASSWORD env var is explicitly supplied
     bootstrap_pw = current_app.config.get("ADMIN_BOOTSTRAP_PASSWORD", "")
@@ -28,6 +60,7 @@ def seed_database_if_empty() -> None:
             email=admin_email,
             password_hash=hash_password(bootstrap_pw),
             role="Network Administrator",
+            role_id=admin_role.id if admin_role else None,
         )
         db.session.add(admin)
 
@@ -299,9 +332,39 @@ def seed_database_if_empty() -> None:
                     upload_mbps=round(2650 + wave * 480, 1),
                     download_mbps=round(6150 + wave * 1100, 1),
                     availability_pct=round(99.85 - abs(wave) * 0.45, 2),
+                    cpu_pct=34.0,
+                    memory_pct=46.0,
+                    data_source="demo",
                     recorded_at=ts,
                 )
             )
+
+        db.session.add_all(
+            [
+                MonitoringHistory(
+                    device_id="dev-101",
+                    probe_type="icmp+snmpv3",
+                    reachable=True,
+                    status="Online",
+                    latency_ms=6.4,
+                    packet_loss_pct=0.0,
+                    data_source="demo",
+                    details="Initial seeded telemetry snapshot",
+                    checked_at=now,
+                ),
+                MonitoringHistory(
+                    device_id="dev-111",
+                    probe_type="icmp",
+                    reachable=False,
+                    status="Offline",
+                    latency_ms=0.0,
+                    packet_loss_pct=100.0,
+                    data_source="demo",
+                    details="Initial seeded unreachable state",
+                    checked_at=now - timedelta(minutes=11),
+                ),
+            ]
+        )
 
     if CloudMetric.query.count() == 0:
         db.session.add_all(
@@ -321,6 +384,7 @@ def seed_database_if_empty() -> None:
                     network_in_mbps=412.0,
                     network_out_mbps=298.0,
                     uptime_hours=1482,
+                    data_source="demo",
                     recorded_at=now,
                 ),
                 CloudMetric(
@@ -338,6 +402,7 @@ def seed_database_if_empty() -> None:
                     network_in_mbps=685.0,
                     network_out_mbps=540.0,
                     uptime_hours=2140,
+                    data_source="demo",
                     recorded_at=now,
                 ),
                 CloudMetric(
@@ -355,6 +420,7 @@ def seed_database_if_empty() -> None:
                     network_in_mbps=215.0,
                     network_out_mbps=184.0,
                     uptime_hours=612,
+                    data_source="demo",
                     recorded_at=now,
                 ),
                 CloudMetric(
@@ -372,6 +438,7 @@ def seed_database_if_empty() -> None:
                     network_in_mbps=94.0,
                     network_out_mbps=72.0,
                     uptime_hours=980,
+                    data_source="demo",
                     recorded_at=now,
                 ),
             ]
@@ -436,8 +503,10 @@ def seed_database_if_empty() -> None:
         db.session.flush()
         db.session.add(
             Incident(
+                id="inc-701",
                 alert_id=a1.id,
-                summary="NAS storage host outage investigation",
+                summary="NAS storage host outage investigation in DC-West San Jose",
+                root_cause="Pending physical rack PDU & SFP transceiver verification",
                 status="Investigating",
             )
         )
@@ -447,7 +516,7 @@ def seed_database_if_empty() -> None:
             AuditLog(
                 actor="System Bootstrap",
                 role="System",
-                action="Initialized PostgreSQL demonstration seed data",
+                action="Initialized PostgreSQL RBAC and demonstration seed data",
                 target="cloudnet_db",
                 source_ip="127.0.0.1",
                 outcome="Success",

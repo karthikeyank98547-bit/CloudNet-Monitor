@@ -40,7 +40,9 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   emailAlertsEnabled: true,
   slackWebhookEnabled: true,
   digestFrequency: 'Realtime',
-  apiBaseUrl: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000',
+  apiBaseUrl:
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL ||
+    'http://localhost:5000',
   useDemoFallback: true,
   awsRegion: 'us-east-1',
   cloudWatchNamespace: 'CloudNet/Infrastructure',

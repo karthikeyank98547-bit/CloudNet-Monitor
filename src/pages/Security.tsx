@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { KeyRound, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
-import type { AuditLogEntry } from '../types/network';
+import { KeyRound, ShieldAlert, ShieldCheck, UserCog, Users } from 'lucide-react';
+import type { ApiConnectionStatus, AuditLogEntry, AuthUser } from '../types/network';
 import {
   AUDIT_LOGS,
   FIREWALL_POLICIES,
@@ -11,14 +11,30 @@ import {
 interface SecurityProps {
   auditLogs?: AuditLogEntry[];
   isLiveAudit?: boolean;
+  currentUser?: AuthUser;
+  apiStatus?: ApiConnectionStatus;
+  onUpdateProfile?: (payload: {
+    name?: string;
+    currentPassword?: string;
+    newPassword?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
 }
 
 export const Security: React.FC<SecurityProps> = ({
   auditLogs,
   isLiveAudit = false,
+  currentUser,
+  apiStatus = 'demo',
+  onUpdateProfile,
 }) => {
   const effectiveAuditLogs =
     auditLogs && auditLogs.length > 0 ? auditLogs : AUDIT_LOGS;
+  const [profileName, setProfileName] = useState(currentUser?.name ?? '');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [profileMsg, setProfileMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+
   const [sessions, setSessions] = useState([
     {
       id: 'sess-1',
@@ -44,6 +60,23 @@ export const Security: React.FC<SecurityProps> = ({
     setSessions((prev) => prev.filter((s) => s.id !== id));
   };
 
+  const handleProfileSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateProfile) return;
+    setSavingProfile(true);
+    const result = await onUpdateProfile({
+      name: profileName.trim() || undefined,
+      currentPassword: currentPassword || undefined,
+      newPassword: newPassword || undefined,
+    });
+    setSavingProfile(false);
+    setProfileMsg({ ok: result.ok, text: result.message });
+    if (result.ok) {
+      setCurrentPassword('');
+      setNewPassword('');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -55,6 +88,92 @@ export const Security: React.FC<SecurityProps> = ({
           {isLiveAudit ? 'API LIVE' : 'DEMO DATA'}
         </p>
       </div>
+
+      {/* Operator Profile Management */}
+      {currentUser && onUpdateProfile && (
+        <div className="rounded-xl bg-white dark:bg-[#0D1424] border border-slate-200 dark:border-slate-800/80 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2">
+              <UserCog className="h-4 w-4 text-cyan-500" />
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Operator Profile & Credential Rotation
+              </h3>
+            </div>
+            <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+              {currentUser.email} · {currentUser.role} ({apiStatus === 'connected' ? 'PUT /api/auth/profile' : 'Local Session'})
+            </span>
+          </div>
+
+          <form onSubmit={handleProfileSave} className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label
+                htmlFor="sec-profile-name"
+                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+              >
+                Display Name
+              </label>
+              <input
+                id="sec-profile-name"
+                type="text"
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#080D19] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="sec-current-pw"
+                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+              >
+                Current Password (optional)
+              </label>
+              <input
+                id="sec-current-pw"
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Required to change password"
+                className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#080D19] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="sec-new-pw"
+                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+              >
+                New Password (min 8 chars)
+              </label>
+              <input
+                id="sec-new-pw"
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Leave blank to keep unchanged"
+                className="w-full h-9 px-3 rounded-lg bg-slate-50 dark:bg-[#080D19] border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="h-9 px-4 rounded-lg bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+            >
+              {savingProfile ? 'Updating...' : 'Save Profile'}
+            </button>
+          </form>
+
+          {profileMsg && (
+            <p
+              className={`mt-3 text-xs ${
+                profileMsg.ok
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-red-600 dark:text-red-400'
+              }`}
+            >
+              {profileMsg.text}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* RBAC Matrix */}
       <div className="rounded-xl bg-white dark:bg-[#0D1424] border border-slate-200 dark:border-slate-800/80 p-5">

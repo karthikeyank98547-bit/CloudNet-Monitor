@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, Printer } from 'lucide-react';
 import type {
+  ApiConnectionStatus,
   CloudInstance,
   InterfaceStat,
   NetworkAlert,
@@ -18,6 +19,7 @@ interface ReportsProps {
   alerts: NetworkAlert[];
   cloudInstances: CloudInstance[];
   interfaces: InterfaceStat[];
+  apiStatus?: ApiConnectionStatus;
 }
 
 const REPORT_TYPES: Array<{ id: ReportType; label: string; description: string }> = [
@@ -63,6 +65,7 @@ export const Reports: React.FC<ReportsProps> = ({
   alerts,
   cloudInstances,
   interfaces,
+  apiStatus = 'demo',
 }) => {
   const [selectedReport, setSelectedReport] = useState<ReportType>('daily_network');
   const [exportMessage, setExportMessage] = useState<string | null>(null);
@@ -144,7 +147,8 @@ export const Reports: React.FC<ReportsProps> = ({
             Reports & Compliance Exports
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Generate daily, weekly, monthly, cloud, and incident reports in CSV or print-ready format · DEMO DATA
+            Generate daily, weekly, monthly, cloud, and incident reports in CSV or print-ready format ·{' '}
+            {apiStatus === 'connected' ? 'API LIVE' : 'DEMO DATA'}
           </p>
         </div>
 
@@ -212,7 +216,8 @@ export const Reports: React.FC<ReportsProps> = ({
         <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              CloudNet Monitor · Generated {new Date().toLocaleDateString()} · DEMO DATA
+              CloudNet Monitor · Generated {new Date().toLocaleDateString()} ·{' '}
+              {apiStatus === 'connected' ? 'API LIVE' : 'DEMO DATA'}
             </div>
             <h3 className="mt-1 text-base font-bold text-slate-900 dark:text-slate-100">
               {activeMeta.label}

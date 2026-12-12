@@ -3,8 +3,10 @@ import type {
   AuditLogEntry,
   CloudInstance,
   CloudWatchSeriesPoint,
+  MonitoringHistoryEntry,
   NetworkAlert,
   NetworkDevice,
+  NetworkIncident,
   NetworkMetricPoint,
   S3BucketInfo,
   SystemSettings,
@@ -25,6 +27,8 @@ export interface CloudStatusResponse {
   cloudWatchSeries?: CloudWatchSeriesPoint[];
   source?: 'aws' | 'demo';
   configured?: boolean;
+  awsConnected?: boolean;
+  statusMessage?: string;
 }
 
 export interface AuthSetupStatusResponse {
@@ -80,6 +84,34 @@ export const monitoringService = {
       '/api/auth/setup-admin',
       {
         method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      baseUrl,
+    );
+  },
+
+  async registerUser(
+    payload: { name: string; email: string; password: string; role?: string },
+    baseUrl?: string,
+  ): Promise<ApiResponse<AuthLoginResponse>> {
+    return apiRequest<AuthLoginResponse>(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      baseUrl,
+    );
+  },
+
+  async updateProfile(
+    payload: { name?: string; currentPassword?: string; newPassword?: string },
+    baseUrl?: string,
+  ): Promise<ApiResponse<{ user: BackendAuthUser }>> {
+    return apiRequest<{ user: BackendAuthUser }>(
+      '/api/auth/profile',
+      {
+        method: 'PUT',
         body: JSON.stringify(payload),
       },
       baseUrl,
@@ -205,6 +237,59 @@ export const monitoringService = {
   async fetchAuditLogs(baseUrl?: string): Promise<ApiResponse<AuditLogEntry[]>> {
     return apiRequest<AuditLogEntry[]>(
       '/api/security/audit-logs',
+      { method: 'GET' },
+      baseUrl,
+    );
+  },
+
+  async fetchIncidents(baseUrl?: string): Promise<ApiResponse<NetworkIncident[]>> {
+    return apiRequest<NetworkIncident[]>(
+      '/api/incidents',
+      { method: 'GET' },
+      baseUrl,
+    );
+  },
+
+  async createIncident(
+    payload: { alertId: string; summary: string; rootCause?: string },
+    baseUrl?: string,
+  ): Promise<ApiResponse<NetworkIncident>> {
+    return apiRequest<NetworkIncident>(
+      '/api/incidents',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      baseUrl,
+    );
+  },
+
+  async updateIncident(
+    id: string,
+    payload: {
+      summary?: string;
+      rootCause?: string;
+      status?: 'Investigating' | 'Mitigated' | 'Resolved';
+    },
+    baseUrl?: string,
+  ): Promise<ApiResponse<NetworkIncident>> {
+    return apiRequest<NetworkIncident>(
+      `/api/incidents/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+      baseUrl,
+    );
+  },
+
+  async fetchMonitoringHistory(
+    deviceId?: string,
+    baseUrl?: string,
+  ): Promise<ApiResponse<MonitoringHistoryEntry[]>> {
+    const query = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+    return apiRequest<MonitoringHistoryEntry[]>(
+      `/api/monitoring/history${query}`,
       { method: 'GET' },
       baseUrl,
     );

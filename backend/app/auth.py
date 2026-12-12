@@ -1,67 +1,89 @@
 from functools import wraps
-from datetime import datetime, timezone
-from flask import current_app, g, jsonify, request
-import jwt
-from werkzeug.security import check_password_hash, generate_password_hash
+from flask import g, jsonify
+from flask_bcrypt import Bcrypt
+from flask_jwt_extended import (
+    JWTManager,
+    create_access_token,
+    get_jwt_identity,
+    verify_jwt_in_request,
+)
 from .models import User
+
+bcrypt = Bcrypt()
+jwt = JWTManager()
 
 
 def hash_password(raw_password: str) -> str:
-    return generate_password_hash(raw_password, method="scrypt")
+    return bcrypt.generate_password_hash(raw_password).decode("utf-8")
 
 
 def verify_password(password_hash: str, raw_password: str) -> bool:
-    return check_password_hash(password_hash, raw_password)
+    if not password_hash:
+        return False
+    try:
+        return bcrypt.check_password_hash(password_hash, raw_password)
+    except ValueError:
+        return False
 
 
 def issue_access_token(user: User) -> str:
-    now = datetime.now(timezone.utc)
-    payload = {
-        "sub": user.id,
+    additional_claims = {
         "email": user.email,
         "name": user.name,
         "role": user.role,
-        "iat": now,
-        "exp": now + current_app.config["JWT_EXPIRES_DELTA"],
     }
-    return jwt.encode(
-        payload,
-        current_app.config["JWT_SECRET_KEY"],
-        algorithm="HS256",
-    )
-
-
-def decode_access_token(token: str) -> dict | None:
-    try:
-        return jwt.decode(
-            token,
-            current_app.config["JWT_SECRET_KEY"],
-            algorithms=["HS256"],
-        )
-    except jwt.PyJWTError:
-        return None
+    return create_access_token(identity=user.id, additional_claims=additional_claims)
 
 
 def get_current_user() -> User | None:
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
+    try:
+        verify_jwt_in_request(optional=True)
+        identity = get_jwt_identity()
+        if not identity:
+            return None
+        return User.query.get(identity)
+    except Exception:
         return None
-    token = auth_header.split(" ", 1)[1].strip()
-    if not token:
-        return None
-    claims = decode_access_token(token)
-    if not claims or not claims.get("sub"):
-        return None
-    return User.query.get(claims["sub"])
 
 
 def require_auth(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        user = get_current_user()
-        if user is None:
+        try:
+            verify_jwt_in_request()
+        except Exception:
             return jsonify({"error": "Authentication required."}), 401
+
+        identity = get_jwt_identity()
+        user = User.query.get(identity) if identity else None
+        if user is None or not user.is_active:
+            return jsonify({"error": "Invalid or inactive user session."}), 401
         g.current_user = user
         return fn(*args, **kwargs)
 
     return wrapper
+
+
+def require_roles(*allowed_roles: str):
+    """Restrict route execution to users holding one of the permitted RBAC roles."""
+
+    def decorator(fn):
+        @wraps(fn)
+        @require_auth
+        def wrapper(*args, **kwargs):
+            user: User = g.current_user
+            if user.role not in allowed_roles:
+                return (
+                    jsonify(
+                        {
+                            "error": "Forbidden: insufficient role permissions.",
+                            "requiredRoles": list(allowed_roles),
+                        }
+                    ),
+                    403,
+                )
+            return fn(*args, **kwargs)
+
+        return wrapper
+
+    return decorator

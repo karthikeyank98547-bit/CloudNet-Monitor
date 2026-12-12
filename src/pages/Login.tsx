@@ -15,8 +15,10 @@ interface LoginProps {
 }
 
 export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
+  const [authMode, setAuthMode] = useState<'signin' | 'register'>('signin');
   const [email, setEmail] = useState('m.vance@cloudnet-noc.io');
   const [name, setName] = useState('Marcus Vance');
+  const [role, setRole] = useState<'SOC Analyst' | 'Cloud Architect' | 'Viewer'>('SOC Analyst');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -28,7 +30,9 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
 
   useEffect(() => {
     let active = true;
-    let hasConfiguredUrl = Boolean(import.meta.env.VITE_API_BASE_URL);
+    let hasConfiguredUrl = Boolean(
+      (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL,
+    );
     try {
       if (localStorage.getItem('cloudnet_api_base_url')?.trim()) {
         hasConfiguredUrl = true;
@@ -58,11 +62,18 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
     };
   }, [apiBaseUrl]);
 
+  const isRegistrationFlow = !needsSetup && authMode === 'register';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validation = validateLoginForm(email, password);
-    if (needsSetup && password.length >= 6 && password.length < 8) {
-      validation.password = 'Initial administrator password must be at least 8 characters.';
+    if ((needsSetup || isRegistrationFlow) && !name.trim()) {
+      validation.name = 'Operator full name is required.';
+    } else if ((needsSetup || isRegistrationFlow) && name.trim().length < 2) {
+      validation.name = 'Name must be at least 2 characters.';
+    }
+    if ((needsSetup || isRegistrationFlow) && password.length >= 6 && password.length < 8) {
+      validation.password = 'Account password must be at least 8 characters.';
     }
     if (Object.keys(validation).length > 0) {
       setErrors(validation);
@@ -77,7 +88,12 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
           { name: name.trim() || 'Network Administrator', email: email.trim(), password },
           apiBaseUrl,
         )
-      : await monitoringService.login(email.trim(), password, apiBaseUrl);
+      : isRegistrationFlow
+        ? await monitoringService.registerUser(
+            { name: name.trim(), email: email.trim(), password, role },
+            apiBaseUrl,
+          )
+        : await monitoringService.login(email.trim(), password, apiBaseUrl);
 
     setSubmitting(false);
 
@@ -150,7 +166,9 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
             <h2 className="text-2xl font-bold tracking-tight text-slate-50">
               {needsSetup
                 ? 'Initialize Administrator Account'
-                : 'Sign in to Operations Console'}
+                : isRegistrationFlow
+                  ? 'Register Operator Account'
+                  : 'Sign in to Operations Console'}
             </h2>
             <p className="mt-1 text-xs text-slate-400">
               {needsSetup ? (
@@ -158,32 +176,114 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
                   First-run Flask setup detected. Create the primary administrator via{' '}
                   <code className="font-mono text-slate-300">/api/auth/setup-admin</code>.
                 </>
+              ) : isRegistrationFlow ? (
+                <>
+                  Provision a new console operator via{' '}
+                  <code className="font-mono text-slate-300">/api/auth/register</code> with bcrypt password hashing.
+                </>
               ) : (
                 <>
-                  Enter administrator credentials to authenticate with{' '}
+                  Enter operator credentials to authenticate with{' '}
                   <code className="font-mono text-slate-300">/api/auth/login</code> or preview with demonstration telemetry.
                 </>
               )}
             </p>
           </div>
 
+          {!needsSetup && (
+            <div
+              role="tablist"
+              aria-label="Authentication mode"
+              className="grid grid-cols-2 p-1 rounded-lg bg-[#0D1424] border border-slate-800 text-xs font-medium"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === 'signin'}
+                onClick={() => {
+                  setAuthMode('signin');
+                  setErrors({});
+                  setAuthStatus(null);
+                }}
+                className={`py-2 rounded-md transition-colors ${
+                  authMode === 'signin'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={authMode === 'register'}
+                onClick={() => {
+                  setAuthMode('register');
+                  setErrors({});
+                  setAuthStatus(null);
+                  if (email === 'm.vance@cloudnet-noc.io') {
+                    setEmail('');
+                    setName('');
+                  }
+                }}
+                className={`py-2 rounded-md transition-colors ${
+                  authMode === 'register'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Register Account
+              </button>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            {needsSetup && (
-              <div>
-                <label
-                  htmlFor="login-name"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
-                >
-                  Administrator Name
-                </label>
-                <input
-                  id="login-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Marcus Vance"
-                  className="w-full h-10 px-3.5 rounded-lg bg-[#0D1424] border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+            {(needsSetup || isRegistrationFlow) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={needsSetup ? 'sm:col-span-2' : ''}>
+                  <label
+                    htmlFor="login-name"
+                    className="block text-xs font-medium text-slate-300 mb-1.5"
+                  >
+                    {needsSetup ? 'Administrator Name' : 'Full Name'}
+                  </label>
+                  <input
+                    id="login-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Alex Rivera"
+                    className="w-full h-10 px-3.5 rounded-lg bg-[#0D1424] border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  {errors.name && (
+                    <p className="mt-1 text-xs text-red-400">{errors.name}</p>
+                  )}
+                </div>
+
+                {isRegistrationFlow && (
+                  <div>
+                    <label
+                      htmlFor="register-role"
+                      className="block text-xs font-medium text-slate-300 mb-1.5"
+                    >
+                      RBAC Role
+                    </label>
+                    <select
+                      id="register-role"
+                      value={role}
+                      onChange={(e) =>
+                        setRole(
+                          e.target.value as 'SOC Analyst' | 'Cloud Architect' | 'Viewer',
+                        )
+                      }
+                      className="w-full h-10 px-3 rounded-lg bg-[#0D1424] border border-slate-700 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="SOC Analyst">SOC Analyst</option>
+                      <option value="Cloud Architect">Cloud Architect</option>
+                      <option value="Viewer">Viewer</option>
+                    </select>
+                  </div>
+                )}
               </div>
             )}
 
@@ -192,7 +292,7 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
                 htmlFor="login-email"
                 className="block text-xs font-medium text-slate-300 mb-1.5"
               >
-                Administrator Email
+                Corporate Email
               </label>
               <input
                 id="login-email"
@@ -200,7 +300,7 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@cloudnet-noc.io"
+                placeholder="operator@cloudnet-noc.io"
                 className="w-full h-10 px-3.5 rounded-lg bg-[#0D1424] border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               {errors.email && (
@@ -219,10 +319,16 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
-                  autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                  autoComplete={
+                    needsSetup || isRegistrationFlow ? 'new-password' : 'current-password'
+                  }
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={needsSetup ? 'Minimum 8 characters' : 'Minimum 6 characters'}
+                  placeholder={
+                    needsSetup || isRegistrationFlow
+                      ? 'Minimum 8 characters'
+                      : 'Minimum 6 characters'
+                  }
                   className="w-full h-10 pl-3.5 pr-10 rounded-lg bg-[#0D1424] border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <button
@@ -274,7 +380,9 @@ export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
                 ? 'Authenticating...'
                 : needsSetup
                   ? 'Create Admin & Sign In'
-                  : 'Sign In'}
+                  : isRegistrationFlow
+                    ? 'Create Account & Sign In'
+                    : 'Sign In'}
             </button>
           </form>
 

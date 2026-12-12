@@ -21,6 +21,7 @@ import type {
   NavPageId,
   NetworkAlert,
   NetworkDevice,
+  NetworkIncident,
   S3BucketInfo,
   SystemSettings,
   TopologyNode,
@@ -76,6 +77,21 @@ export default function App() {
   const [cloudWatchSeries, setCloudWatchSeries] =
     useState<CloudWatchSeriesPoint[]>(CLOUDWATCH_SERIES);
   const [cloudSource, setCloudSource] = useState<'aws' | 'demo'>('demo');
+  const [awsConnected, setAwsConnected] = useState<boolean>(false);
+  const [awsStatusMessage, setAwsStatusMessage] = useState<string>('');
+  const [incidents, setIncidents] = useState<NetworkIncident[]>([
+    {
+      id: 'inc-701',
+      alertId: 'alt-501',
+      alertTitle: 'Storage host unreachable via ICMP & SNMP',
+      deviceName: 'backup-nas-sfo-02',
+      severity: 'Critical',
+      summary: 'NAS storage host outage investigation in DC-West San Jose',
+      rootCause: 'Pending physical rack PDU & SFP transceiver verification',
+      status: 'Investigating',
+      createdAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+    },
+  ]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(AUDIT_LOGS);
   const [isLiveAudit, setIsLiveAudit] = useState(false);
 
@@ -95,9 +111,10 @@ export default function App() {
     useState<NetworkDevice | null>(null);
 
   const syncFromBackend = useCallback(async (baseUrl?: string) => {
-    const [devRes, alertRes, cloudRes, setRes] = await Promise.all([
+    const [devRes, alertRes, incidentRes, cloudRes, setRes] = await Promise.all([
       deviceService.listDevices(baseUrl),
       monitoringService.fetchAlerts(baseUrl),
+      monitoringService.fetchIncidents(baseUrl),
       monitoringService.fetchCloudStatus(baseUrl),
       monitoringService.fetchSettings(baseUrl),
     ]);
@@ -107,6 +124,9 @@ export default function App() {
     }
     if (alertRes.ok && alertRes.data && alertRes.data.length > 0) {
       setAlerts(alertRes.data);
+    }
+    if (incidentRes.ok && incidentRes.data) {
+      setIncidents(incidentRes.data);
     }
     if (cloudRes.ok && cloudRes.data) {
       if (cloudRes.data.instances?.length) {
@@ -121,6 +141,8 @@ export default function App() {
       if (cloudRes.data.source) {
         setCloudSource(cloudRes.data.source);
       }
+      setAwsConnected(Boolean(cloudRes.data.awsConnected));
+      setAwsStatusMessage(cloudRes.data.statusMessage ?? '');
     }
     if (setRes.ok && setRes.data) {
       setSettings((prev) => ({
@@ -342,6 +364,111 @@ export default function App() {
     );
   };
 
+  const handleCreateIncident = async (
+    alertId: string,
+    summary: string,
+    rootCause?: string,
+  ) => {
+    if (apiStatus === 'connected') {
+      const res = await monitoringService.createIncident(
+        { alertId, summary, rootCause },
+        settings.apiBaseUrl,
+      );
+      if (!res.ok) {
+        setApiBanner(
+          formatBackendError('Flask POST /api/incidents', res.status, res.error),
+        );
+        return;
+      }
+      if (res.data) {
+        setIncidents((prev) => [res.data!, ...prev]);
+        return;
+      }
+    }
+
+    const sourceAlert = alerts.find((a) => a.id === alertId);
+    const localIncident: NetworkIncident = {
+      id: `inc-${Math.floor(702 + Math.random() * 290)}`,
+      alertId,
+      alertTitle: sourceAlert?.title ?? 'Manual Incident Escalation',
+      deviceName: sourceAlert?.deviceName ?? 'unknown-node',
+      severity: sourceAlert?.severity ?? 'Warning',
+      summary,
+      rootCause: rootCause ?? '',
+      assignedTo: user.name,
+      status: 'Investigating',
+      createdAt: new Date().toISOString(),
+    };
+    setIncidents((prev) => [localIncident, ...prev]);
+  };
+
+  const handleUpdateIncident = async (
+    incidentId: string,
+    status: 'Investigating' | 'Mitigated' | 'Resolved',
+  ) => {
+    if (apiStatus === 'connected') {
+      const res = await monitoringService.updateIncident(
+        incidentId,
+        { status },
+        settings.apiBaseUrl,
+      );
+      if (!res.ok) {
+        setApiBanner(
+          formatBackendError(
+            `Flask PATCH /api/incidents/${incidentId}`,
+            res.status,
+            res.error,
+          ),
+        );
+        return;
+      }
+      if (res.data) {
+        setIncidents((prev) => prev.map((i) => (i.id === incidentId ? res.data! : i)));
+        return;
+      }
+    }
+
+    setIncidents((prev) =>
+      prev.map((i) =>
+        i.id === incidentId
+          ? {
+              ...i,
+              status,
+              resolvedAt: status === 'Resolved' ? new Date().toISOString() : i.resolvedAt,
+            }
+          : i,
+      ),
+    );
+  };
+
+  const handleUpdateProfile = async (payload: {
+    name?: string;
+    currentPassword?: string;
+    newPassword?: string;
+  }): Promise<{ ok: boolean; message: string }> => {
+    if (apiStatus === 'connected' && hasAuthToken()) {
+      const res = await monitoringService.updateProfile(payload, settings.apiBaseUrl);
+      if (!res.ok) {
+        return { ok: false, message: res.error ?? 'Profile update failed.' };
+      }
+      if (res.data?.user) {
+        setUser((prev) => ({
+          ...prev,
+          name: res.data!.user.name,
+        }));
+      }
+      return { ok: true, message: 'Operator profile saved in PostgreSQL via Flask.' };
+    }
+
+    if (payload.name) {
+      setUser((prev) => ({ ...prev, name: payload.name! }));
+    }
+    return {
+      ok: true,
+      message: 'Updated demonstration session display name locally (connect Flask JWT to persist password changes).',
+    };
+  };
+
   const handleSaveSettings = async (nextSettings: SystemSettings) => {
     setSettings(nextSettings);
     if (apiStatus === 'connected') {
@@ -534,19 +661,30 @@ export default function App() {
               buckets={s3Buckets}
               cloudWatchSeries={cloudWatchSeries}
               source={cloudSource}
+              awsConnected={awsConnected}
+              statusMessage={awsStatusMessage}
             />
           )}
 
           {activePage === 'alerts' && (
             <Alerts
               alerts={alerts}
+              incidents={incidents}
               onAcknowledge={handleAcknowledgeAlert}
               onResolve={handleResolveAlert}
+              onCreateIncident={handleCreateIncident}
+              onUpdateIncident={handleUpdateIncident}
             />
           )}
 
           {activePage === 'security' && (
-            <Security auditLogs={auditLogs} isLiveAudit={isLiveAudit} />
+            <Security
+              auditLogs={auditLogs}
+              isLiveAudit={isLiveAudit}
+              currentUser={user}
+              apiStatus={apiStatus}
+              onUpdateProfile={handleUpdateProfile}
+            />
           )}
 
           {activePage === 'reports' && (
@@ -555,6 +693,7 @@ export default function App() {
               alerts={alerts}
               cloudInstances={cloudInstances}
               interfaces={interfaces}
+              apiStatus={apiStatus}
             />
           )}
 

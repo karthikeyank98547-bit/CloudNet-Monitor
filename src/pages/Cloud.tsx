@@ -8,6 +8,8 @@ interface CloudProps {
   buckets: S3BucketInfo[];
   cloudWatchSeries: CloudWatchSeriesPoint[];
   source?: 'aws' | 'demo';
+  awsConnected?: boolean;
+  statusMessage?: string;
 }
 
 export const Cloud: React.FC<CloudProps> = ({
@@ -15,6 +17,8 @@ export const Cloud: React.FC<CloudProps> = ({
   buckets,
   cloudWatchSeries,
   source = 'demo',
+  awsConnected = false,
+  statusMessage,
 }) => {
   const running = instances.filter((i) => i.state === 'running').length;
   const totalS3Size = buckets.reduce((acc, b) => acc + b.sizeGb, 0).toFixed(1);
@@ -29,14 +33,26 @@ export const Cloud: React.FC<CloudProps> = ({
             AWS Cloud Infrastructure
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            EC2 compute nodes, CloudWatch telemetry, S3 object storage, and IAM read-only posture ·{' '}
-            {source === 'aws' ? 'LIVE AWS' : 'DEMO DATA'}
+            {statusMessage ||
+              `EC2 compute nodes, CloudWatch telemetry, S3 object storage, and IAM read-only posture · ${
+                source === 'aws' ? 'LIVE AWS' : 'DEMO DATA'
+              }`}
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+        <div
+          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium ${
+            awsConnected
+              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-600 dark:text-emerald-400'
+              : 'bg-amber-500/10 border-amber-500/25 text-amber-600 dark:text-amber-400'
+          }`}
+        >
           <Lock className="h-3.5 w-3.5" />
-          <span>IAM Instance Profile · Credentials Server-Side Only</span>
+          <span>
+            {awsConnected
+              ? 'AWS Boto3 Connected · Credentials Server-Side Only'
+              : 'AWS Unconfigured · DEMO DATA Fallback'}
+          </span>
         </div>
       </div>
 

@@ -13,6 +13,26 @@ def gen_uuid() -> str:
     return str(uuid.uuid4())
 
 
+class Role(db.Model):
+    __tablename__ = "roles"
+
+    id = db.Column(db.String(36), primary_key=True, default=gen_uuid)
+    name = db.Column(db.String(64), unique=True, nullable=False, index=True)
+    description = db.Column(db.String(255), nullable=False, default="")
+    permissions = db.Column(db.Text, nullable=False, default="")
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+
+    users = db.relationship("User", back_populates="role_rel")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "permissions": [p for p in self.permissions.split(",") if p],
+        }
+
+
 class User(db.Model):
     __tablename__ = "users"
 
@@ -21,9 +41,17 @@ class User(db.Model):
     email = db.Column(db.String(255), unique=True, nullable=False, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(64), nullable=False, default="Network Administrator")
+    role_id = db.Column(
+        db.String(36), db.ForeignKey("roles.id", ondelete="SET NULL"), nullable=True
+    )
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
     last_login_at = db.Column(db.DateTime(timezone=True), nullable=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at = db.Column(
+        db.DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
 
+    role_rel = db.relationship("Role", back_populates="users")
     acknowledged_alerts = db.relationship("Alert", back_populates="acknowledged_user")
     audit_logs = db.relationship("AuditLog", back_populates="user")
     incidents = db.relationship("Incident", back_populates="assignee")
@@ -34,19 +62,33 @@ class User(db.Model):
             "name": self.name,
             "email": self.email,
             "role": self.role,
+            "roleId": self.role_id,
+            "isActive": self.is_active,
             "lastLoginAt": self.last_login_at.isoformat() if self.last_login_at else None,
+            "createdAt": self.created_at.isoformat() if self.created_at else None,
         }
 
 
 class Device(db.Model):
     __tablename__ = "devices"
+    __table_args__ = (
+        db.CheckConstraint("latency_ms >= 0", name="ck_devices_latency_nonneg"),
+        db.CheckConstraint(
+            "packet_loss_pct >= 0 AND packet_loss_pct <= 100",
+            name="ck_devices_packet_loss_range",
+        ),
+        db.CheckConstraint(
+            "uptime_pct >= 0 AND uptime_pct <= 100",
+            name="ck_devices_uptime_range",
+        ),
+    )
 
     id = db.Column(db.String(36), primary_key=True, default=gen_uuid)
     name = db.Column(db.String(128), nullable=False, index=True)
     ip_address = db.Column(db.String(64), nullable=False, index=True)
     mac_address = db.Column(db.String(32), nullable=False, default="")
-    category = db.Column(db.String(48), nullable=False, default="Router")
-    status = db.Column(db.String(32), nullable=False, default="Online")
+    category = db.Column(db.String(48), nullable=False, default="Router", index=True)
+    status = db.Column(db.String(32), nullable=False, default="Online", index=True)
     location = db.Column(db.String(160), nullable=False, default="")
     vendor = db.Column(db.String(120), nullable=False, default="")
     os_version = db.Column(db.String(120), nullable=False, default="")
@@ -66,6 +108,9 @@ class Device(db.Model):
 
     metrics = db.relationship(
         "NetworkMetric", back_populates="device", cascade="all, delete-orphan"
+    )
+    monitoring_history = db.relationship(
+        "MonitoringHistory", back_populates="device", cascade="all, delete-orphan"
     )
     alerts = db.relationship("Alert", back_populates="device")
 
@@ -104,6 +149,9 @@ class NetworkMetric(db.Model):
     upload_mbps = db.Column(db.Float, nullable=False, default=0.0)
     download_mbps = db.Column(db.Float, nullable=False, default=0.0)
     availability_pct = db.Column(db.Float, nullable=False, default=100.0)
+    cpu_pct = db.Column(db.Float, nullable=False, default=0.0)
+    memory_pct = db.Column(db.Float, nullable=False, default=0.0)
+    data_source = db.Column(db.String(24), nullable=False, default="demo")
     recorded_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now, index=True)
 
     device = db.relationship("Device", back_populates="metrics")
@@ -119,6 +167,42 @@ class NetworkMetric(db.Model):
             "uploadMbps": round(self.upload_mbps, 1),
             "downloadMbps": round(self.download_mbps, 1),
             "availabilityPct": round(self.availability_pct, 2),
+            "cpuPct": round(self.cpu_pct, 1),
+            "memoryPct": round(self.memory_pct, 1),
+            "dataSource": self.data_source,
+        }
+
+
+class MonitoringHistory(db.Model):
+    __tablename__ = "monitoring_history"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    device_id = db.Column(
+        db.String(36), db.ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    probe_type = db.Column(db.String(32), nullable=False, default="icmp")
+    reachable = db.Column(db.Boolean, nullable=False, default=True)
+    status = db.Column(db.String(32), nullable=False, default="Online")
+    latency_ms = db.Column(db.Float, nullable=False, default=0.0)
+    packet_loss_pct = db.Column(db.Float, nullable=False, default=0.0)
+    data_source = db.Column(db.String(24), nullable=False, default="actual")
+    details = db.Column(db.String(255), nullable=False, default="")
+    checked_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now, index=True)
+
+    device = db.relationship("Device", back_populates="monitoring_history")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "deviceId": self.device_id,
+            "probeType": self.probe_type,
+            "reachable": self.reachable,
+            "status": self.status,
+            "latencyMs": round(self.latency_ms, 2),
+            "packetLossPct": round(self.packet_loss_pct, 2),
+            "dataSource": self.data_source,
+            "details": self.details,
+            "checkedAt": self.checked_at.isoformat(),
         }
 
 
@@ -140,6 +224,7 @@ class CloudMetric(db.Model):
     network_in_mbps = db.Column(db.Float, nullable=False, default=0.0)
     network_out_mbps = db.Column(db.Float, nullable=False, default=0.0)
     uptime_hours = db.Column(db.Integer, nullable=False, default=0)
+    data_source = db.Column(db.String(24), nullable=False, default="demo")
     recorded_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now, index=True)
 
     def to_dict(self) -> dict:
@@ -159,6 +244,7 @@ class CloudMetric(db.Model):
             "networkInMbps": round(self.network_in_mbps, 1),
             "networkOutMbps": round(self.network_out_mbps, 1),
             "uptimeHours": self.uptime_hours,
+            "dataSource": self.data_source,
         }
 
 
@@ -168,15 +254,15 @@ class Alert(db.Model):
     id = db.Column(db.String(36), primary_key=True, default=gen_uuid)
     title = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text, nullable=False, default="")
-    severity = db.Column(db.String(24), nullable=False, default="Warning")
+    severity = db.Column(db.String(24), nullable=False, default="Warning", index=True)
     category = db.Column(db.String(48), nullable=False, default="Latency")
     device_id = db.Column(
-        db.String(36), db.ForeignKey("devices.id", ondelete="SET NULL"), nullable=True
+        db.String(36), db.ForeignKey("devices.id", ondelete="SET NULL"), nullable=True, index=True
     )
     device_name = db.Column(db.String(128), nullable=False)
     metric_value = db.Column(db.String(64), nullable=False, default="")
     threshold_value = db.Column(db.String(64), nullable=False, default="")
-    status = db.Column(db.String(32), nullable=False, default="Open")
+    status = db.Column(db.String(32), nullable=False, default="Open", index=True)
     acknowledged_by_id = db.Column(
         db.String(36), db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -222,12 +308,28 @@ class Incident(db.Model):
     assigned_to_id = db.Column(
         db.String(36), db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    status = db.Column(db.String(32), nullable=False, default="Investigating")
+    status = db.Column(db.String(32), nullable=False, default="Investigating", index=True)
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
     resolved_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     alert = db.relationship("Alert", back_populates="incidents")
     assignee = db.relationship("User", back_populates="incidents")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "alertId": self.alert_id,
+            "alertTitle": self.alert.title if self.alert else "",
+            "deviceName": self.alert.device_name if self.alert else "",
+            "severity": self.alert.severity if self.alert else "Warning",
+            "summary": self.summary,
+            "rootCause": self.root_cause or "",
+            "assignedToId": self.assigned_to_id,
+            "assignedTo": self.assignee.name if self.assignee else None,
+            "status": self.status,
+            "createdAt": self.created_at.isoformat(),
+            "resolvedAt": self.resolved_at.isoformat() if self.resolved_at else None,
+        }
 
 
 class AuditLog(db.Model):

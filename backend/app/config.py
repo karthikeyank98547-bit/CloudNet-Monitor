@@ -13,13 +13,15 @@ class Config:
 
     APP_ENV: str = os.environ.get("FLASK_ENV", "production")
     PORT: int = int(os.environ.get("FLASK_PORT", "5000"))
+    LOG_LEVEL: str = os.environ.get("LOG_LEVEL", "INFO").upper()
 
     # Ephemeral cryptographic fallback prevents hardcoded predictable secrets in source
     SECRET_KEY: str = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
     JWT_SECRET_KEY: str = os.environ.get("JWT_SECRET_KEY") or secrets.token_hex(32)
-    JWT_EXPIRES_DELTA: timedelta = timedelta(
+    JWT_ACCESS_TOKEN_EXPIRES: timedelta = timedelta(
         hours=int(os.environ.get("JWT_EXPIRES_HOURS", "12"))
     )
+    JWT_TOKEN_LOCATION: list[str] = ["headers"]
 
     SQLALCHEMY_DATABASE_URI: str = os.environ.get(
         "DATABASE_URL",
@@ -46,9 +48,12 @@ class Config:
         "AWS_IAM_ROLE_ARN", "arn:aws:iam::role/CloudNetReadOnlyMonitor"
     )
 
-    # Safe probing guardrails
+    # Safe probing & background worker guardrails
     ENABLE_ACTIVE_PROBES: bool = (
         os.environ.get("ENABLE_ACTIVE_PROBES", "true").lower() == "true"
+    )
+    ENABLE_BACKGROUND_WORKER: bool = (
+        os.environ.get("ENABLE_BACKGROUND_WORKER", "false").lower() == "true"
     )
     ALLOW_PRIVATE_NETWORK_PROBES: bool = (
         os.environ.get("ALLOW_PRIVATE_NETWORK_PROBES", "true").lower() == "true"

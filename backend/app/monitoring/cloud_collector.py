@@ -11,17 +11,23 @@ except ImportError:  # pragma: no cover
 
 def collect_aws_cloud_status(region: str, fallback_instances: list[dict]) -> dict:
     """
-    Query AWS EC2, CloudWatch, and S3 metadata via IAM role / server-side env credentials.
-    Never exposes AWS secrets to API callers; falls back to DEMO DATA when credentials are absent.
+    Query AWS EC2, CloudWatch, and S3 metadata via server-side IAM role or env credentials.
+    Never fabricates live AWS metrics when credentials are absent; returns an explicit
+    awsConnected=False status with clearly labelled DEMO DATA fallback.
     """
+    now = datetime.now(timezone.utc)
+
     if boto3 is None:
         return {
             "source": "demo",
             "configured": False,
+            "awsConnected": False,
+            "statusMessage": "boto3 SDK not installed; displaying DEMO DATA fallback.",
             "region": region,
             "instances": fallback_instances,
             "buckets": _demo_buckets(),
             "cloudWatchSeries": _demo_cloudwatch_series(),
+            "checkedAt": now.isoformat(),
         }
 
     try:
@@ -31,7 +37,6 @@ def collect_aws_cloud_status(region: str, fallback_instances: list[dict]) -> dic
 
         reservations = ec2.describe_instances(MaxResults=20).get("Reservations", [])
         instances: list[dict] = []
-        now = datetime.now(timezone.utc)
 
         for res in reservations:
             for inst in res.get("Instances", []):
@@ -73,6 +78,7 @@ def collect_aws_cloud_status(region: str, fallback_instances: list[dict]) -> dic
                         "networkInMbps": 0.0,
                         "networkOutMbps": 0.0,
                         "uptimeHours": 0,
+                        "dataSource": "aws",
                     }
                 )
 
@@ -95,19 +101,25 @@ def collect_aws_cloud_status(region: str, fallback_instances: list[dict]) -> dic
         return {
             "source": "aws",
             "configured": True,
+            "awsConnected": True,
+            "statusMessage": f"Connected to AWS ({region}) via IAM / Boto3.",
             "region": region,
-            "instances": instances or fallback_instances,
-            "buckets": buckets or _demo_buckets(),
-            "cloudWatchSeries": _demo_cloudwatch_series(),
+            "instances": instances,
+            "buckets": buckets,
+            "cloudWatchSeries": [],
+            "checkedAt": now.isoformat(),
         }
-    except (NoCredentialsError, ClientError, BotoCoreError, Exception):
+    except (NoCredentialsError, ClientError, BotoCoreError, Exception) as exc:
         return {
             "source": "demo",
             "configured": False,
+            "awsConnected": False,
+            "statusMessage": f"AWS credentials unavailable ({type(exc).__name__}); showing DEMO DATA fallback.",
             "region": region,
             "instances": fallback_instances,
             "buckets": _demo_buckets(),
             "cloudWatchSeries": _demo_cloudwatch_series(),
+            "checkedAt": now.isoformat(),
         }
 
 

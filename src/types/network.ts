@@ -249,3 +249,32 @@ export interface FleetKpis {
   avgLatencyMs: number;
   avgPacketLossPct: number;
 }
+
+export interface NetworkIncident {
+  id: string;
+  alertId: string;
+  alertTitle: string;
+  deviceName: string;
+  severity: AlertSeverity;
+  summary: string;
+  rootCause: string;
+  assignedToId?: string | null;
+  assignedTo?: string | null;
+  status: 'Investigating' | 'Mitigated' | 'Resolved';
+  createdAt: string;
+  resolvedAt?: string | null;
+}
+
+export interface MonitoringHistoryEntry {
+  id: number;
+  deviceId: string;
+  probeType: string;
+  reachable: boolean;
+  status: DeviceStatus;
+  latencyMs: number;
+  packetLossPct: number;
+  dataSource: 'actual' | 'demo';
+  details: string;
+  checkedAt: string;
+}
+
