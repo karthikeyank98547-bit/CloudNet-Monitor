@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { KeyRound, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
+import type { AuditLogEntry } from '../types/network';
 import {
   AUDIT_LOGS,
   FIREWALL_POLICIES,
@@ -7,7 +8,17 @@ import {
   SECURITY_ROLES,
 } from '../data/demoData';
 
-export const Security: React.FC = () => {
+interface SecurityProps {
+  auditLogs?: AuditLogEntry[];
+  isLiveAudit?: boolean;
+}
+
+export const Security: React.FC<SecurityProps> = ({
+  auditLogs,
+  isLiveAudit = false,
+}) => {
+  const effectiveAuditLogs =
+    auditLogs && auditLogs.length > 0 ? auditLogs : AUDIT_LOGS;
   const [sessions, setSessions] = useState([
     {
       id: 'sess-1',
@@ -40,7 +51,8 @@ export const Security: React.FC = () => {
           Security Center & Access Governance
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          Role-based access control, active administrative sessions, audit logs, and perimeter firewall rules · DEMO DATA
+          Role-based access control, active administrative sessions, audit logs, and perimeter firewall rules ·{' '}
+          {isLiveAudit ? 'API LIVE' : 'DEMO DATA'}
         </p>
       </div>
 
@@ -203,7 +215,7 @@ export const Security: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
-                {AUDIT_LOGS.map((log) => (
+                {effectiveAuditLogs.map((log) => (
                   <tr key={log.id}>
                     <td className="py-2.5 px-4">
                       <div className="font-medium text-slate-900 dark:text-slate-100">

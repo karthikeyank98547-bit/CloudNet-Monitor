@@ -37,6 +37,7 @@ export function useLiveTelemetry(
   intervalSec: number,
   onDevicePulse: (updater: (prev: NetworkDevice[]) => NetworkDevice[]) => void,
   onInterfacePulse: (updater: (prev: InterfaceStat[]) => InterfaceStat[]) => void,
+  onBackendPoll?: () => void | Promise<void>,
 ): LiveTelemetryState {
   const [isStreaming, setIsStreaming] = useState(true);
   const [lastTickAt, setLastTickAt] = useState(() => new Date().toISOString());
@@ -141,6 +142,9 @@ export function useLiveTelemetry(
     intervalSec,
     lastTickAt,
     liveSeries,
-    triggerProbeNow: runTick,
+    triggerProbeNow: () => {
+      runTick();
+      void onBackendPoll?.();
+    },
   };
 }

@@ -1,21 +1,56 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
-import type { InterfaceStat, TimeRange } from '../types/network';
+import type {
+  ApiConnectionStatus,
+  InterfaceStat,
+  NetworkMetricPoint,
+  TimeRange,
+} from '../types/network';
 import { generateTimeSeries } from '../data/demoData';
+import { monitoringService } from '../services/monitoringService';
 import { buildCsvContent, downloadCsvFile } from '../utils/networkLogic';
 import { NetworkChart } from '../components/NetworkChart';
 
 interface AnalyticsProps {
   interfaces: InterfaceStat[];
+  apiStatus?: ApiConnectionStatus;
+  apiBaseUrl?: string;
 }
 
 const DATE_WINDOWS: TimeRange[] = ['1H', '24H', '7D', '30D'];
 
-export const Analytics: React.FC<AnalyticsProps> = ({ interfaces }) => {
+export const Analytics: React.FC<AnalyticsProps> = ({
+  interfaces,
+  apiStatus = 'demo',
+  apiBaseUrl,
+}) => {
   const [range, setRange] = useState<TimeRange>('7D');
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [backendSeries, setBackendSeries] = useState<NetworkMetricPoint[] | null>(
+    null,
+  );
 
-  const series = useMemo(() => generateTimeSeries(range), [range]);
+  useEffect(() => {
+    let active = true;
+    if (apiStatus !== 'connected') {
+      setBackendSeries(null);
+      return;
+    }
+    monitoringService.fetchMetrics(range, apiBaseUrl).then((res) => {
+      if (!active) return;
+      if (res.ok && res.data && res.data.length > 0) {
+        setBackendSeries(res.data);
+      } else {
+        setBackendSeries(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [apiStatus, apiBaseUrl, range]);
+
+  const demoSeries = useMemo(() => generateTimeSeries(range), [range]);
+  const series = backendSeries ?? demoSeries;
 
   const peakDownload = useMemo(
     () => Math.max(...series.map((s) => s.downloadMbps)),
@@ -69,7 +104,8 @@ export const Analytics: React.FC<AnalyticsProps> = ({ interfaces }) => {
             Traffic Analytics & Capacity
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Upload/download throughput trends, peak usage windows, and interface saturation · DEMO DATA
+            Upload/download throughput trends, peak usage windows, and interface saturation ·{' '}
+            {backendSeries ? 'API LIVE' : 'DEMO DATA'}
           </p>
         </div>
 

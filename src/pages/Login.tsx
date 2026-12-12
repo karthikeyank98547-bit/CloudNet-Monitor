@@ -1,29 +1,99 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, Lock, Network, ShieldCheck } from 'lucide-react';
 import { LOGIN_BACKDROP_IMAGE } from '../data/demoData';
 import { validateLoginForm, type ValidationErrors } from '../utils/networkLogic';
+import { setAuthToken } from '../services/api';
+import { monitoringService, type BackendAuthUser } from '../services/monitoringService';
 
 interface LoginProps {
-  onLoginSuccess: (email: string, rememberMe: boolean) => void;
+  apiBaseUrl?: string;
+  onLoginSuccess: (
+    email: string,
+    rememberMe: boolean,
+    backendUser?: BackendAuthUser,
+  ) => void;
 }
 
-export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
+export const Login: React.FC<LoginProps> = ({ apiBaseUrl, onLoginSuccess }) => {
   const [email, setEmail] = useState('m.vance@cloudnet-noc.io');
+  const [name, setName] = useState('Marcus Vance');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [authStatus, setAuthStatus] = useState<string | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [backendReachable, setBackendReachable] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    let active = true;
+    let hasConfiguredUrl = Boolean(import.meta.env.VITE_API_BASE_URL);
+    try {
+      if (localStorage.getItem('cloudnet_api_base_url')?.trim()) {
+        hasConfiguredUrl = true;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    if (!hasConfiguredUrl) {
+      return () => {
+        active = false;
+      };
+    }
+
+    const probeAuth = async () => {
+      const res = await monitoringService.getAuthSetupStatus(apiBaseUrl);
+      if (!active) return;
+      if (res.ok && res.data) {
+        setBackendReachable(true);
+        setNeedsSetup(Boolean(res.data.needsSetup));
+      } else {
+        setBackendReachable(false);
+      }
+    };
+    probeAuth();
+    return () => {
+      active = false;
+    };
+  }, [apiBaseUrl]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const validation = validateLoginForm(email, password);
+    if (needsSetup && password.length >= 6 && password.length < 8) {
+      validation.password = 'Initial administrator password must be at least 8 characters.';
+    }
     if (Object.keys(validation).length > 0) {
       setErrors(validation);
       return;
     }
     setErrors({});
     setAuthStatus(null);
+    setSubmitting(true);
+
+    const res = needsSetup
+      ? await monitoringService.setupAdmin(
+          { name: name.trim() || 'Network Administrator', email: email.trim(), password },
+          apiBaseUrl,
+        )
+      : await monitoringService.login(email.trim(), password, apiBaseUrl);
+
+    setSubmitting(false);
+
+    if (res.ok && res.data) {
+      setAuthToken(res.data.token);
+      onLoginSuccess(res.data.user.email, rememberMe, res.data.user);
+      return;
+    }
+
+    if (res.connectionStatus === 'connected') {
+      setAuthStatus(res.error ?? 'Authentication failed. Check credentials.');
+      return;
+    }
+
+    // Flask server is not running in this environment: continue in demonstration session
+    setAuthToken(null);
     onLoginSuccess(email.trim(), rememberMe);
   };
 
@@ -78,15 +148,45 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
           <div>
             <h2 className="text-2xl font-bold tracking-tight text-slate-50">
-              Sign in to Operations Console
+              {needsSetup
+                ? 'Initialize Administrator Account'
+                : 'Sign in to Operations Console'}
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              Enter administrator credentials to authenticate with{' '}
-              <code className="font-mono text-slate-300">/api/auth/login</code> or preview with demonstration telemetry.
+              {needsSetup ? (
+                <>
+                  First-run Flask setup detected. Create the primary administrator via{' '}
+                  <code className="font-mono text-slate-300">/api/auth/setup-admin</code>.
+                </>
+              ) : (
+                <>
+                  Enter administrator credentials to authenticate with{' '}
+                  <code className="font-mono text-slate-300">/api/auth/login</code> or preview with demonstration telemetry.
+                </>
+              )}
             </p>
           </div>
 
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            {needsSetup && (
+              <div>
+                <label
+                  htmlFor="login-name"
+                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                >
+                  Administrator Name
+                </label>
+                <input
+                  id="login-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Marcus Vance"
+                  className="w-full h-10 px-3.5 rounded-lg bg-[#0D1424] border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="login-email"
@@ -119,10 +219,10 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
+                  autoComplete={needsSetup ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
+                  placeholder={needsSetup ? 'Minimum 8 characters' : 'Minimum 6 characters'}
                   className="w-full h-10 pl-3.5 pr-10 rounded-lg bg-[#0D1424] border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <button
@@ -155,7 +255,7 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
               </label>
               <span className="inline-flex items-center gap-1 text-slate-400">
                 <Lock className="h-3 w-3" />
-                Session Placeholder
+                {backendReachable ? 'Flask JWT Ready' : 'Offline Demo Ready'}
               </span>
             </div>
 
@@ -167,16 +267,24 @@ export const Login: React.FC<LoginProps> = ({ onLoginSuccess }) => {
 
             <button
               type="submit"
-              className="w-full h-10 rounded-lg bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700 transition-colors"
+              disabled={submitting}
+              className="w-full h-10 rounded-lg bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 transition-colors"
             >
-              Sign In
+              {submitting
+                ? 'Authenticating...'
+                : needsSetup
+                  ? 'Create Admin & Sign In'
+                  : 'Sign In'}
             </button>
           </form>
 
           <div className="pt-4 border-t border-slate-800/80 space-y-3">
             <button
               type="button"
-              onClick={() => onLoginSuccess(email || 'm.vance@cloudnet-noc.io', true)}
+              onClick={() => {
+                setAuthToken(null);
+                onLoginSuccess(email || 'm.vance@cloudnet-noc.io', true);
+              }}
               className="w-full h-10 rounded-lg border border-slate-700 bg-[#0D1424] text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors inline-flex items-center justify-center gap-2"
             >
               <ShieldCheck className="h-4 w-4 text-cyan-400" />

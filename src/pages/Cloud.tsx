@@ -7,12 +7,14 @@ interface CloudProps {
   instances: CloudInstance[];
   buckets: S3BucketInfo[];
   cloudWatchSeries: CloudWatchSeriesPoint[];
+  source?: 'aws' | 'demo';
 }
 
 export const Cloud: React.FC<CloudProps> = ({
   instances,
   buckets,
   cloudWatchSeries,
+  source = 'demo',
 }) => {
   const running = instances.filter((i) => i.state === 'running').length;
   const totalS3Size = buckets.reduce((acc, b) => acc + b.sizeGb, 0).toFixed(1);
@@ -27,7 +29,8 @@ export const Cloud: React.FC<CloudProps> = ({
             AWS Cloud Infrastructure
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            EC2 compute nodes, CloudWatch telemetry, S3 object storage, and IAM read-only posture · DEMO DATA
+            EC2 compute nodes, CloudWatch telemetry, S3 object storage, and IAM read-only posture ·{' '}
+            {source === 'aws' ? 'LIVE AWS' : 'DEMO DATA'}
           </p>
         </div>
 

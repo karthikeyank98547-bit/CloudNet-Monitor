@@ -2,26 +2,37 @@
 
 Cloud-Based Intelligent Network Monitoring and Management System.
 
-## Architecture Overview
+## Stack & Project Layout
 
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4, Lucide React, Recharts
-- **Backend Target**: Python Flask REST API (`GET /api/devices`, `POST /api/devices`, `GET /api/metrics`, `GET /api/alerts`, `PATCH /api/alerts/:id/acknowledge`, `GET /api/cloud/status`, `GET /api/health`)
-- **Database Target**: PostgreSQL (`users`, `devices`, `network_metrics`, `cloud_metrics`, `alerts`, `incidents`, `audit_logs`, `system_settings`)
-- **Cloud & Telemetry**: AWS EC2, S3, CloudWatch, IAM (server-side credentials only), Python `psutil`, SNMPv3, ICMP
+- **Frontend (`/src`)**: React 19, TypeScript, Tailwind CSS v4, Lucide React, Recharts
+- **Backend (`/backend`)**: Python 3.11, Flask REST API, SQLAlchemy, PostgreSQL, `psutil`, `icmplib`, `pysnmp`, `boto3`
+- **Containers**: `docker-compose.yml`, `Dockerfile.frontend`, `backend/Dockerfile`, `nginx.conf`
 
-## Local Frontend Setup
+## Quick Start (Frontend Only — DEMO DATA Mode)
 
 ```bash
 npm install
 npm run dev
 ```
 
-Copy `.env.example` to `.env` and set `VITE_API_BASE_URL` when connecting to your Python Flask server (e.g., `http://localhost:5000`). When the Flask API is offline, the interface operates in **DEMO DATA** mode with deterministic simulated telemetry.
+When the Flask backend is not running, the React application clearly displays **DEMO DATA** and remains fully interactive with deterministic demonstration telemetry.
 
-## Production Build & Unit Tests
+## Full-Stack Quick Start (Docker Compose)
+
+```bash
+export POSTGRES_PASSWORD="choose_a_strong_db_password"
+docker compose up --build
+```
+
+- Frontend UI: `http://localhost:3000`
+- Flask API: `http://localhost:5000/api/health`
+- Detailed backend installation & API reference: [`backend/README.md`](backend/README.md)
+
+## Verification Commands
 
 ```bash
 npm run lint
 npm run build
 npx --yes tsx --test src/utils/networkLogic.test.ts
+python3 -m unittest discover -s backend/tests -v
 ```

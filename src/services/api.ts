@@ -11,6 +11,21 @@ export interface ApiResponse<T> {
 const DEFAULT_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
+// Keep JWT solely in memory to avoid exposing session tokens in localStorage/sessionStorage.
+let authToken: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  authToken = token && token.trim() ? token.trim() : null;
+}
+
+export function getAuthToken(): string | null {
+  return authToken;
+}
+
+export function hasAuthToken(): boolean {
+  return authToken !== null;
+}
+
 export function getApiBaseUrl(): string {
   try {
     const saved = localStorage.getItem('cloudnet_api_base_url');
@@ -32,14 +47,20 @@ export async function apiRequest<T>(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3500);
 
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) || {}),
+  };
+
+  if (authToken && !headers.Authorization) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+
   try {
     const response = await fetch(url, {
       ...options,
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
+      headers,
     });
     clearTimeout(timeout);
 

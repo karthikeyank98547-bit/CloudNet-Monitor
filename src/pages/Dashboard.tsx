@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertOctagon,
@@ -8,10 +8,12 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type {
+  ApiConnectionStatus,
   CloudInstance,
   NavPageId,
   NetworkAlert,
   NetworkDevice,
+  NetworkMetricPoint,
   S3BucketInfo,
   TimeRange,
   TopologyEdge,
@@ -19,6 +21,7 @@ import type {
 } from '../types/network';
 import { calculateFleetKpis } from '../utils/networkLogic';
 import { generateTimeSeries } from '../data/demoData';
+import { monitoringService } from '../services/monitoringService';
 import { MetricCard } from '../components/MetricCard';
 import { NetworkChart } from '../components/NetworkChart';
 import { TopologyGraph } from '../components/TopologyGraph';
@@ -36,6 +39,8 @@ interface DashboardProps {
   onNavigate: (page: NavPageId) => void;
   onSelectTopologyNode: (node: TopologyNode) => void;
   selectedTopologyNodeId: string | null;
+  apiStatus?: ApiConnectionStatus;
+  apiBaseUrl?: string;
 }
 
 const TIME_RANGES: TimeRange[] = ['1H', '24H', '7D', '30D'];
@@ -51,11 +56,36 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onNavigate,
   onSelectTopologyNode,
   selectedTopologyNodeId,
+  apiStatus = 'demo',
+  apiBaseUrl,
 }) => {
   const [timeRange, setTimeRange] = useState<TimeRange>('24H');
+  const [backendSeries, setBackendSeries] = useState<NetworkMetricPoint[] | null>(
+    null,
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (apiStatus !== 'connected') {
+      setBackendSeries(null);
+      return;
+    }
+    monitoringService.fetchMetrics(timeRange, apiBaseUrl).then((res) => {
+      if (!active) return;
+      if (res.ok && res.data && res.data.length > 0) {
+        setBackendSeries(res.data);
+      } else {
+        setBackendSeries(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [apiStatus, apiBaseUrl, timeRange]);
 
   const kpis = useMemo(() => calculateFleetKpis(devices), [devices]);
-  const series = useMemo(() => generateTimeSeries(timeRange), [timeRange]);
+  const demoSeries = useMemo(() => generateTimeSeries(timeRange), [timeRange]);
+  const series = backendSeries ?? demoSeries;
 
   const bwTrend = series.slice(-8).map((p) => ({ v: p.downloadMbps }));
   const latTrend = series.slice(-8).map((p) => ({ v: p.latencyMs }));
@@ -71,7 +101,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
             Network Operations Overview
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Unified telemetry across core routers, edge switches, servers, and AWS infrastructure · DEMO DATA
+            Unified telemetry across core routers, edge switches, servers, and AWS infrastructure ·{' '}
+            {backendSeries ? 'API LIVE' : 'DEMO DATA'}
           </p>
         </div>
 

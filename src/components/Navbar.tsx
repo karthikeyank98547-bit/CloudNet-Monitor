@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -68,6 +68,43 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   const searchWrapperRef = useRef<HTMLDivElement>(null);
+  const alertsWrapperRef = useRef<HTMLDivElement>(null);
+  const userMenuWrapperRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        alertsOpen &&
+        alertsWrapperRef.current &&
+        !alertsWrapperRef.current.contains(target)
+      ) {
+        setAlertsOpen(false);
+      }
+      if (
+        userMenuOpen &&
+        userMenuWrapperRef.current &&
+        !userMenuWrapperRef.current.contains(target)
+      ) {
+        setUserMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setAlertsOpen(false);
+        setUserMenuOpen(false);
+        setSearchFocused(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [alertsOpen, userMenuOpen]);
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activePage);
   const openAlerts = useMemo(
@@ -281,7 +318,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </span>
 
         {/* Notification bell */}
-        <div className="relative">
+        <div ref={alertsWrapperRef} className="relative">
           <button
             type="button"
             onClick={() => {
@@ -377,7 +414,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </button>
 
         {/* Administrator profile dropdown */}
-        <div className="relative">
+        <div ref={userMenuWrapperRef} className="relative">
           <button
             type="button"
             onClick={() => {

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AUDIT_LOGS,
   CLOUDWATCH_SERIES,
   DEFAULT_SETTINGS,
   DEMO_USER,
@@ -13,17 +14,25 @@ import {
 } from './data/demoData';
 import type {
   ApiConnectionStatus,
+  AuditLogEntry,
+  CloudInstance,
+  CloudWatchSeriesPoint,
   DeviceFormInput,
   NavPageId,
   NetworkAlert,
   NetworkDevice,
+  S3BucketInfo,
   SystemSettings,
   TopologyNode,
 } from './types/network';
 import { useTheme } from './hooks/useTheme';
 import { useLiveTelemetry } from './hooks/useLiveTelemetry';
+import { getApiBaseUrl, hasAuthToken, setAuthToken } from './services/api';
 import { deviceService } from './services/deviceService';
-import { monitoringService } from './services/monitoringService';
+import {
+  monitoringService,
+  type BackendAuthUser,
+} from './services/monitoringService';
 import { Sidebar } from './components/Sidebar';
 import { Navbar } from './components/Navbar';
 import { Dashboard } from './pages/Dashboard';
@@ -60,12 +69,23 @@ export default function App() {
   const [devices, setDevices] = useState<NetworkDevice[]>(INITIAL_DEVICES);
   const [interfaces, setInterfaces] = useState(INITIAL_INTERFACES);
   const [alerts, setAlerts] = useState<NetworkAlert[]>(INITIAL_ALERTS);
-  const [cloudInstances] = useState(INITIAL_CLOUD_INSTANCES);
-  const [s3Buckets] = useState(INITIAL_S3_BUCKETS);
+  const [cloudInstances, setCloudInstances] = useState<CloudInstance[]>(
+    INITIAL_CLOUD_INSTANCES,
+  );
+  const [s3Buckets, setS3Buckets] = useState<S3BucketInfo[]>(INITIAL_S3_BUCKETS);
+  const [cloudWatchSeries, setCloudWatchSeries] =
+    useState<CloudWatchSeriesPoint[]>(CLOUDWATCH_SERIES);
+  const [cloudSource, setCloudSource] = useState<'aws' | 'demo'>('demo');
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(AUDIT_LOGS);
+  const [isLiveAudit, setIsLiveAudit] = useState(false);
+
   const [topologyNodes] = useState(INITIAL_TOPOLOGY_NODES);
   const [topologyEdges] = useState(INITIAL_TOPOLOGY_EDGES);
 
-  const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<SystemSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    apiBaseUrl: getApiBaseUrl(),
+  }));
   const [apiStatus, setApiStatus] = useState<ApiConnectionStatus>('demo');
   const [apiBanner, setApiBanner] = useState<string | null>(null);
   const [selectedTopologyNodeId, setSelectedTopologyNodeId] = useState<string | null>(
@@ -74,10 +94,66 @@ export default function App() {
   const [inspectedDeviceFromSearch, setInspectedDeviceFromSearch] =
     useState<NetworkDevice | null>(null);
 
+  const syncFromBackend = useCallback(async (baseUrl?: string) => {
+    const [devRes, alertRes, cloudRes, setRes] = await Promise.all([
+      deviceService.listDevices(baseUrl),
+      monitoringService.fetchAlerts(baseUrl),
+      monitoringService.fetchCloudStatus(baseUrl),
+      monitoringService.fetchSettings(baseUrl),
+    ]);
+
+    if (devRes.ok && devRes.data && devRes.data.length > 0) {
+      setDevices(devRes.data);
+    }
+    if (alertRes.ok && alertRes.data && alertRes.data.length > 0) {
+      setAlerts(alertRes.data);
+    }
+    if (cloudRes.ok && cloudRes.data) {
+      if (cloudRes.data.instances?.length) {
+        setCloudInstances(cloudRes.data.instances);
+      }
+      if (cloudRes.data.buckets?.length) {
+        setS3Buckets(cloudRes.data.buckets);
+      }
+      if (cloudRes.data.cloudWatchSeries?.length) {
+        setCloudWatchSeries(cloudRes.data.cloudWatchSeries);
+      }
+      if (cloudRes.data.source) {
+        setCloudSource(cloudRes.data.source);
+      }
+    }
+    if (setRes.ok && setRes.data) {
+      setSettings((prev) => ({
+        ...prev,
+        ...setRes.data,
+      }));
+    }
+
+    if (hasAuthToken()) {
+      const auditRes = await monitoringService.fetchAuditLogs(baseUrl);
+      if (auditRes.ok && auditRes.data) {
+        setAuditLogs(auditRes.data);
+        setIsLiveAudit(true);
+      }
+    }
+  }, []);
+
+  const handleBackendPoll = useCallback(async () => {
+    if (apiStatus !== 'connected') return;
+    if (hasAuthToken()) {
+      await monitoringService.triggerMonitoringPoll(settings.apiBaseUrl);
+    }
+    const liveRes = await monitoringService.fetchLiveMonitoring(settings.apiBaseUrl);
+    if (liveRes.ok && liveRes.data?.devices?.length) {
+      setDevices(liveRes.data.devices);
+    }
+  }, [apiStatus, settings.apiBaseUrl]);
+
   const telemetry = useLiveTelemetry(
     settings.monitoringIntervalSec,
     setDevices,
     setInterfaces,
+    handleBackendPoll,
   );
 
   // Non-blocking backend probe if a custom API URL was configured
@@ -92,6 +168,7 @@ export default function App() {
       if (!active) return;
       if (res.ok) {
         setApiStatus('connected');
+        await syncFromBackend();
       } else {
         setApiStatus('demo');
       }
@@ -100,12 +177,29 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [syncFromBackend]);
+
+  const handleApiStatusChange = useCallback(
+    (status: ApiConnectionStatus) => {
+      setApiStatus(status);
+      if (status === 'connected') {
+        void syncFromBackend(settings.apiBaseUrl);
+      }
+    },
+    [settings.apiBaseUrl, syncFromBackend],
+  );
 
   const openAlertsCount = useMemo(
     () => alerts.filter((a) => a.status === 'Open').length,
     [alerts],
   );
+
+  const formatBackendError = (label: string, status: number, error?: string) => {
+    if (status === 401) {
+      return `${label} requires Flask JWT sign-in. Open Sign Out -> Sign In to authenticate with the backend.`;
+    }
+    return `${label} failed: ${error ?? 'Unknown error'}`;
+  };
 
   const handleAddDevice = async (input: DeviceFormInput) => {
     const now = new Date().toISOString();
@@ -124,7 +218,7 @@ export default function App() {
     if (apiStatus === 'connected') {
       const res = await deviceService.createDevice(input, settings.apiBaseUrl);
       if (!res.ok) {
-        setApiBanner(`Flask POST /api/devices failed: ${res.error}`);
+        setApiBanner(formatBackendError('Flask POST /api/devices', res.status, res.error));
         return;
       }
       if (res.data) {
@@ -140,7 +234,13 @@ export default function App() {
     if (apiStatus === 'connected') {
       const res = await deviceService.updateDevice(id, input, settings.apiBaseUrl);
       if (!res.ok) {
-        setApiBanner(`Flask PUT /api/devices/${id} failed: ${res.error}`);
+        setApiBanner(
+          formatBackendError(`Flask PUT /api/devices/${id}`, res.status, res.error),
+        );
+        return;
+      }
+      if (res.data) {
+        setDevices((prev) => prev.map((d) => (d.id === id ? res.data! : d)));
         return;
       }
     }
@@ -164,7 +264,9 @@ export default function App() {
     if (apiStatus === 'connected') {
       const res = await deviceService.deleteDevice(id, settings.apiBaseUrl);
       if (!res.ok) {
-        setApiBanner(`Flask DELETE /api/devices/${id} failed: ${res.error}`);
+        setApiBanner(
+          formatBackendError(`Flask DELETE /api/devices/${id}`, res.status, res.error),
+        );
         return;
       }
     }
@@ -179,7 +281,17 @@ export default function App() {
         settings.apiBaseUrl,
       );
       if (!res.ok) {
-        setApiBanner(`Flask PATCH /api/alerts/${alertId}/acknowledge failed: ${res.error}`);
+        setApiBanner(
+          formatBackendError(
+            `Flask PATCH /api/alerts/${alertId}/acknowledge`,
+            res.status,
+            res.error,
+          ),
+        );
+        return;
+      }
+      if (res.data) {
+        setAlerts((prev) => prev.map((a) => (a.id === alertId ? res.data! : a)));
         return;
       }
     }
@@ -198,7 +310,25 @@ export default function App() {
     );
   };
 
-  const handleResolveAlert = (alertId: string) => {
+  const handleResolveAlert = async (alertId: string) => {
+    if (apiStatus === 'connected') {
+      const res = await monitoringService.resolveAlert(alertId, settings.apiBaseUrl);
+      if (!res.ok) {
+        setApiBanner(
+          formatBackendError(
+            `Flask PATCH /api/alerts/${alertId}/resolve`,
+            res.status,
+            res.error,
+          ),
+        );
+        return;
+      }
+      if (res.data) {
+        setAlerts((prev) => prev.map((a) => (a.id === alertId ? res.data! : a)));
+        return;
+      }
+    }
+
     setAlerts((prev) =>
       prev.map((a) =>
         a.id === alertId
@@ -212,7 +342,27 @@ export default function App() {
     );
   };
 
-  const handleSignOut = () => {
+  const handleSaveSettings = async (nextSettings: SystemSettings) => {
+    setSettings(nextSettings);
+    if (apiStatus === 'connected') {
+      const res = await monitoringService.saveSettings(
+        nextSettings,
+        nextSettings.apiBaseUrl,
+      );
+      if (!res.ok) {
+        setApiBanner(
+          formatBackendError('Flask PUT /api/settings', res.status, res.error),
+        );
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (apiStatus === 'connected' && hasAuthToken()) {
+      await monitoringService.logout(settings.apiBaseUrl);
+    }
+    setAuthToken(null);
+    setIsLiveAudit(false);
     try {
       localStorage.setItem('cloudnet_authenticated', 'false');
     } catch {
@@ -221,23 +371,44 @@ export default function App() {
     setIsAuthenticated(false);
   };
 
-  const handleLoginSuccess = (email: string) => {
+  const handleLoginSuccess = (
+    email: string,
+    _rememberMe: boolean,
+    backendUser?: BackendAuthUser,
+  ) => {
     try {
       localStorage.setItem('cloudnet_authenticated', 'true');
     } catch {
       // Ignore storage access errors
     }
-    setUser((prev) => ({
-      ...prev,
-      email,
-      lastLoginAt: new Date().toISOString(),
-    }));
+    if (backendUser) {
+      setUser((prev) => ({
+        ...prev,
+        id: backendUser.id,
+        name: backendUser.name,
+        email: backendUser.email,
+        lastLoginAt: backendUser.lastLoginAt ?? new Date().toISOString(),
+      }));
+      setApiStatus('connected');
+      void syncFromBackend(settings.apiBaseUrl);
+    } else {
+      setUser((prev) => ({
+        ...prev,
+        email,
+        lastLoginAt: new Date().toISOString(),
+      }));
+    }
     setIsAuthenticated(true);
     setActivePage('dashboard');
   };
 
   if (!isAuthenticated) {
-    return <Login onLoginSuccess={handleLoginSuccess} />;
+    return (
+      <Login
+        apiBaseUrl={settings.apiBaseUrl}
+        onLoginSuccess={handleLoginSuccess}
+      />
+    );
   }
 
   return (
@@ -307,6 +478,8 @@ export default function App() {
               onSelectTopologyNode={(node: TopologyNode) => {
                 setSelectedTopologyNodeId(node.id);
               }}
+              apiStatus={apiStatus}
+              apiBaseUrl={settings.apiBaseUrl}
             />
           )}
 
@@ -347,13 +520,20 @@ export default function App() {
             />
           )}
 
-          {activePage === 'analytics' && <Analytics interfaces={interfaces} />}
+          {activePage === 'analytics' && (
+            <Analytics
+              interfaces={interfaces}
+              apiStatus={apiStatus}
+              apiBaseUrl={settings.apiBaseUrl}
+            />
+          )}
 
           {activePage === 'cloud' && (
             <Cloud
               instances={cloudInstances}
               buckets={s3Buckets}
-              cloudWatchSeries={CLOUDWATCH_SERIES}
+              cloudWatchSeries={cloudWatchSeries}
+              source={cloudSource}
             />
           )}
 
@@ -365,7 +545,9 @@ export default function App() {
             />
           )}
 
-          {activePage === 'security' && <Security />}
+          {activePage === 'security' && (
+            <Security auditLogs={auditLogs} isLiveAudit={isLiveAudit} />
+          )}
 
           {activePage === 'reports' && (
             <Reports
@@ -379,11 +561,11 @@ export default function App() {
           {activePage === 'settings' && (
             <Settings
               settings={settings}
-              onSaveSettings={setSettings}
+              onSaveSettings={handleSaveSettings}
               theme={theme}
               onSetTheme={setTheme}
               apiStatus={apiStatus}
-              onApiStatusChange={setApiStatus}
+              onApiStatusChange={handleApiStatusChange}
             />
           )}
         </main>

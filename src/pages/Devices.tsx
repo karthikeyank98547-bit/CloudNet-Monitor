@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import type {
   DeviceCategory,
@@ -68,6 +68,12 @@ export const Devices: React.FC<DevicesProps> = ({
     initialInspectedDevice ?? null,
   );
   const [deletingDevice, setDeletingDevice] = useState<NetworkDevice | null>(null);
+
+  useEffect(() => {
+    if (initialInspectedDevice) {
+      setInspectedDevice(initialInspectedDevice);
+    }
+  }, [initialInspectedDevice]);
 
   const visibleDevices = useMemo(
     () =>

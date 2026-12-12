@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Database, RefreshCw, Save, Server } from 'lucide-react';
 import type { ApiConnectionStatus, SystemSettings } from '../types/network';
 import type { ThemeMode } from '../hooks/useTheme';
@@ -60,6 +60,10 @@ export const Settings: React.FC<SettingsProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const [healthResult, setHealthResult] = useState<string | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
