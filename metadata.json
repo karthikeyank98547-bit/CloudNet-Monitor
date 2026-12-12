@@ -1,0 +1,6 @@
+{
+  "name": "CloudNet Monitor",
+  "description": "Cloud-Based Intelligent Network Monitoring and Management System for real-time infrastructure telemetry, AWS cloud observability, topology mapping, and incident response.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
